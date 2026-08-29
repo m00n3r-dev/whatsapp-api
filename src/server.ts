@@ -16,6 +16,7 @@ import healthRouter from './api/routes/health';
 import sendRouter from './api/routes/send';
 import sendBulkRouter from './api/routes/sendBulk';
 import statusRouter from './api/routes/status';
+import { startWhatsApp } from './whatsapp/connection';
 
 dotenv.config();
 
@@ -36,4 +37,6 @@ app.use('/api/status', statusRouter);
 
 app.listen(port, () => {
   logger.info(`whatsapp-api listening on http://localhost:${port}`);
+  // Boot the WhatsApp connection (prints a QR if no session exists yet).
+  void startWhatsApp().catch((err) => logger.error({ err }, 'failed to start WhatsApp connection'));
 });
