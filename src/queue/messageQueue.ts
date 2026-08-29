@@ -1,120 +1,69 @@
 /**
- * Message queue worker built on p-queue.
+ * Serial, rate-limited outbound message queue built on p-queue.
  *
- * Polls the messages table for rows in 'queued' status, sends each through
- * an injected sender function (the Baileys connection provides this later),
- * retries on failure, and updates the row to 'sent' / 'failed' (with error).
- * Sending is serialized and rate-limited via p-queue.
+ * Callers push jobs via enqueueMessage() and they are processed one at a
+ * time (concurrency 1). Before every send the queue waits a randomized
+ * 2-6s delay to stay safely under WhatsApp's throttling. Each job is sent
+ * through sendWhatsAppMessage(); on success the row flips to 'sent' (with
+ * sent_at), and on failure it is retried once then marked 'failed' with the
+ * error saved. A single failing job never crashes the queue or blocks the
+ * jobs that follow it.
  */
 
 import PQueue from 'p-queue';
-import { getQueuedMessages, updateMessageStatus, type MessageRow } from '../db/client';
+import { updateMessageStatus } from '../db/client';
+import { sendWhatsAppMessage } from '../whatsapp/connection';
 
-export type SendMessageFn = (message: MessageRow) => Promise<void>;
+// Randomized delay applied before every send attempt (ms).
+const MIN_DELAY_MS = 2000;
+const MAX_DELAY_MS = 6000;
 
-export interface MessageQueueOptions {
-  /** Max concurrent send jobs (default 1 — WhatsApp should be serialized). */
-  concurrency?: number;
-  /** Max sends per second (default 3). */
-  ratePerSecond?: number;
-  /** Total attempts per message before it is marked failed (default 3). */
-  retries?: number;
-  /** Base delay between retries in ms, multiplied by the attempt (default 1000). */
-  backoffMs?: number;
-  /** How often to scan the DB for queued messages (default 1000). */
-  pollIntervalMs?: number;
-  /** Max rows fetched per poll (default 50). */
-  batchSize?: number;
+const queue = new PQueue({ concurrency: 1 });
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function randomDelayMs(): number {
+  return MIN_DELAY_MS + Math.floor(Math.random() * (MAX_DELAY_MS - MIN_DELAY_MS + 1));
 }
 
-export interface MessageQueue {
-  start(): void;
-  stop(): Promise<void>;
-  /** Number of jobs currently waiting or in flight. */
-  readonly pending: number;
-  readonly isRunning: boolean;
-}
+/**
+ * Process one job: randomized delay, send, retry once on failure, then mark
+ * the message 'sent' or 'failed'. Never throws — all outcomes are recorded.
+ */
+async function processJob(messageId: string, to: string, body: string): Promise<void> {
+  let lastError: string | undefined;
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-export function createMessageQueue(
-  sendMessage: SendMessageFn,
-  options: MessageQueueOptions = {},
-): MessageQueue {
-  const {
-    concurrency = 1,
-    ratePerSecond = 3,
-    retries = 3,
-    backoffMs = 1000,
-    pollIntervalMs = 1000,
-    batchSize = 50,
-  } = options;
-
-  const queue = new PQueue({
-    concurrency,
-    intervalCap: Math.max(1, Math.round(ratePerSecond)),
-    interval: 1000, // intervalCap per 1s window
-  });
-
-  // Message ids that have a job queued or in flight — prevents the same row
-  // being enqueued twice by overlapping polls.
-  const inFlight = new Set<string>();
-  let timer: NodeJS.Timeout | null = null;
-  let polling = false;
-
-  async function processMessage(message: MessageRow): Promise<void> {
-    let lastError: string | undefined;
-    for (let attempt = 1; attempt <= retries; attempt++) {
-      try {
-        await sendMessage(message);
-        updateMessageStatus(message.id, 'sent');
-        return;
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-        if (attempt < retries) {
-          await delay(backoffMs * attempt);
-        }
-      }
-    }
-    updateMessageStatus(message.id, 'failed', { error: lastError });
-  }
-
-  async function poll(): Promise<void> {
-    if (polling) return; // never run overlapping polls
-    polling = true;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await delay(randomDelayMs()); // randomized 2-6s before each send
     try {
-      const rows = getQueuedMessages(batchSize);
-      for (const row of rows) {
-        if (inFlight.has(row.id)) continue;
-        inFlight.add(row.id);
-        void queue
-          .add(() => processMessage(row))
-          .finally(() => inFlight.delete(row.id));
+      const result = await sendWhatsAppMessage(to, body);
+      if (result.success) {
+        updateMessageStatus(messageId, 'sent'); // sent_at set automatically
+        return;
       }
-    } finally {
-      polling = false;
+      lastError = result.error;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
     }
   }
 
-  return {
-    start(): void {
-      if (timer) return;
-      void poll();
-      timer = setInterval(() => void poll(), pollIntervalMs);
-      timer.unref?.(); // don't keep the process alive just for polling
-    },
-    async stop(): Promise<void> {
-      if (timer) {
-        clearInterval(timer);
-        timer = null;
-      }
-      await queue.onIdle();
-    },
-    get pending(): number {
-      return queue.size + queue.pending;
-    },
-    get isRunning(): boolean {
-      return timer !== null;
-    },
-  };
+  updateMessageStatus(messageId, 'failed', { error: lastError ?? 'Unknown error' });
+}
+
+/**
+ * Push a message onto the outbound queue. Returns immediately; the message
+ * is sent asynchronously (serialized + rate-limited) and its DB status is
+ * updated when the job settles.
+ */
+export function enqueueMessage(messageId: string, to: string, body: string): void {
+  void queue.add(() => processJob(messageId, to, body)).catch((err) => {
+    // Safety net: an unexpected rejection must not crash the queue.
+    const msg = err instanceof Error ? err.message : String(err);
+    try { updateMessageStatus(messageId, 'failed', { error: msg }); } catch { /* ignore */ }
+  });
+}
+
+/** Number of jobs currently queued or in flight. */
+export function getQueuePending(): number {
+  return queue.size + queue.pending;
 }
