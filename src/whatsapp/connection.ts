@@ -13,6 +13,7 @@ import { loadAuthState } from './authState';
 export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected';
 
 let sock: WASocket | null = null;
+let latestQR: string | null = null;
 let status: ConnectionStatus = 'disconnected';
 let reconnectAttempt = 0;
 let reconnectTimer: NodeJS.Timeout | null = null;
@@ -20,6 +21,14 @@ let started = false;
 
 export function getConnectionStatus(): ConnectionStatus {
   return status;
+}
+
+/**
+ * The most recent pairing QR string (null until one is generated).
+ * Used by the /qr endpoint to serve a fresh, scannable image.
+ */
+export function getLatestQR(): string | null {
+  return latestQR;
 }
 
 async function connect(): Promise<void> {
@@ -35,6 +44,7 @@ async function connect(): Promise<void> {
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
+      latestQR = qr;
       console.log('\n[whatsapp] Scan this QR code with WhatsApp > Linked Devices to link this server:');
       console.log('[whatsapp] RAW_QR=' + qr); // raw code for external QR rendering
       qrcode.generate(qr, { small: true });

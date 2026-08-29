@@ -13,6 +13,7 @@ import pino from 'pino';
 import './db/client'; // open DB, run migrations, seed API key
 import { requireApiKey } from './api/middleware/apiKey';
 import healthRouter from './api/routes/health';
+import qrRouter from './api/routes/qr';
 import sendRouter from './api/routes/send';
 import sendBulkRouter from './api/routes/sendBulk';
 import statusRouter from './api/routes/status';
@@ -28,6 +29,7 @@ app.use(express.json());
 
 // Public routes.
 app.use('/health', healthRouter);
+app.use('/qr', qrRouter);
 
 // Everything under /api requires a valid API key.
 app.use('/api', requireApiKey);
