@@ -11,6 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { migrate, type ApiKeyRow, type MessageRow, type MessageStatus, type NewMessageInput } from './schema';
+export type { ApiKeyRow, MessageRow, MessageStatus, NewMessageInput };
+import dotenv from 'dotenv';
+
+dotenv.config(); // load .env before reading DB_PATH / API_KEY
 
 // ── Helpers ────────────────────────────────────────────────────────────────────────
 

@@ -1,14 +1,21 @@
 /**
  * Entry point for the whatsapp-api HTTP server.
  *
- * Will wire together the Express app, the Baileys connection, the message
- * queue, and the API routes. For now it only boots the server so that
- * `npm run dev` runs.
+ * Boots the Express app, opens the database (migrations + seed), and wires
+ * up the API routes. WhatsApp sending is not wired yet — the routes only
+ * enqueue messages into the DB for now.
  */
 
 import express from 'express';
 import dotenv from 'dotenv';
 import pino from 'pino';
+
+import './db/client'; // open DB, run migrations, seed API key
+import { requireApiKey } from './api/middleware/apiKey';
+import healthRouter from './api/routes/health';
+import sendRouter from './api/routes/send';
+import sendBulkRouter from './api/routes/sendBulk';
+import statusRouter from './api/routes/status';
 
 dotenv.config();
 
@@ -17,6 +24,15 @@ const logger = pino();
 const port = Number(process.env.PORT ?? 3000);
 
 app.use(express.json());
+
+// Public routes.
+app.use('/health', healthRouter);
+
+// Everything under /api requires a valid API key.
+app.use('/api', requireApiKey);
+app.use('/api/send', sendRouter);
+app.use('/api/send-bulk', sendBulkRouter);
+app.use('/api/status', statusRouter);
 
 app.listen(port, () => {
   logger.info(`whatsapp-api listening on http://localhost:${port}`);
