@@ -1,21 +1,15 @@
 /**
- * GET /health — public liveness endpoint for load balancers / uptime checks.
- *
- * Reports the server is up and the database is reachable (SELECT 1).
+ * GET /api/health — public liveness + WhatsApp connection status.
+ * No API key required.
  */
 
 import { Router } from 'express';
-import { db } from '../../db/client';
+import { getConnectionStatus } from '../../whatsapp/connection';
 
 const router = Router();
 
 router.get('/', (_req, res) => {
-  try {
-    db.prepare('SELECT 1 AS ok').get();
-    res.json({ status: 'ok', db: 'ok', uptime: process.uptime() });
-  } catch {
-    res.status(503).json({ status: 'error', db: 'unreachable' });
-  }
+  res.json({ status: 'ok', whatsapp: getConnectionStatus() });
 });
 
 export default router;

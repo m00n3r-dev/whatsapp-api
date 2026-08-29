@@ -27,15 +27,16 @@ const port = Number(process.env.PORT ?? 3000);
 
 app.use(express.json());
 
-// Public routes.
+// Public routes (no API key needed).
 app.use('/health', healthRouter);
+app.use('/api/health', healthRouter);
 app.use('/qr', qrRouter);
 
 // Everything under /api requires a valid API key.
 app.use('/api', requireApiKey);
 app.use('/api/send', sendRouter);
 app.use('/api/send-bulk', sendBulkRouter);
-app.use('/api/status', statusRouter);
+app.use('/api', statusRouter);
 
 app.listen(port, () => {
   logger.info(`whatsapp-api listening on http://localhost:${port}`);
