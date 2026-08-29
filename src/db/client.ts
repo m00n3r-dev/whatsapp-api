@@ -114,6 +114,19 @@ export function getMessagesByBatch(batchId: string): MessageRow[] {
 /**
  * Look up an API key row by its SHA-256 hash.
  */
+/**
+ * Retrieve up to `limit` messages still in 'queued' status, oldest first.
+ * Used by the message queue worker to pick up work.
+ */
+export function getQueuedMessages(limit: number): MessageRow[] {
+  return db
+    .prepare(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE status = 'queued' ORDER BY created_at ASC LIMIT ?`)
+    .all(limit) as MessageRow[];
+}
+
+/**
+ * Look up an API key row by its SHA-256 hash.
+ */
 export function getApiKeyByHash(keyHash: string): ApiKeyRow | undefined {
   const row = db.prepare(
     'SELECT id, key_hash AS keyHash, label, created_at AS createdAt, revoked FROM api_keys WHERE key_hash = ?'
